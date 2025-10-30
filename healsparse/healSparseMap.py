@@ -1232,6 +1232,7 @@ class HealSparseMap(object):
         return self._metadata
 
     @metadata.setter
+    @metadata.setter
     def metadata(self, metadata):
         """
         Set the metadata dict.
@@ -1244,20 +1245,22 @@ class HealSparseMap(object):
         metadata : `dict`
         """
         if metadata is None:
-            self._metadata = metadata
+            self._metadata = {}
         else:
-            if not isinstance(metadata, dict):
-                try:
-                    metadata = dict(metadata)
-                except ValueError:
-                    raise ValueError("Could not convert metadata to dict")
-            for key in metadata:
-                if not isinstance(key, str):
-                    raise ValueError("metadata key %s must be a string" % (str(key)))
-                if not key.isupper():
-                    raise ValueError("metadata key %s must be all upper case" % (key))
-
-            self._metadata = metadata
+            # Validate and normalize metadata keys for FITS compliance
+            self._metadata = {}
+            for key, value in metadata.items():
+                # Convert key to string and uppercase
+                fits_key = str(key).upper()
+            
+                # Check FITS standard: keys must be <= 8 characters
+                if len(fits_key) > 8:
+                    raise ValueError(
+                        f"Metadata key '{key}' exceeds FITS standard of 8 characters. "
+                        f"Please use a shorter key."
+                    )
+            
+                self._metadata[fits_key] = value
 
     def generate_healpix_map(self, nside=None, reduction='mean', key=None, nest=True):
         """
