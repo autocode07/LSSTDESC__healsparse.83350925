@@ -227,21 +227,8 @@ def _read_healsparse_fits_file(filename, pixels=None):
     primary = None
 
     if pixels is None:
-        # Read the full map
-        with HealSparseFits(filename) as fits:
-            sparse_map = fits.read_ext_data('SPARSE')
-            s_hdr = fits.read_ext_header('SPARSE')
-        nside_sparse = s_hdr['NSIDE']
-        if 'PRIMARY' in s_hdr:
-            primary = s_hdr['PRIMARY'].rstrip()
-        # If SENTINEL is not there then it should be UNSEEN
-        if 'SENTINEL' in s_hdr:
-            sentinel = s_hdr['SENTINEL']
-        else:
-            sentinel = hpg.UNSEEN
-        if 'RESHAPED' in s_hdr and s_hdr['RESHAPED']:
-            # Unravel and reshaped maps.
-            sparse_map = sparse_map.ravel()
+        # Get all pixels with coverage
+        _pixels, = np.where(cov_map.coverage_mask)
     else:
         _pixels = np.atleast_1d(pixels)
         if len(np.unique(_pixels)) < len(_pixels):
@@ -249,91 +236,80 @@ def _read_healsparse_fits_file(filename, pixels=None):
 
         # Which pixels are in the coverage map?
         cov_pix, = np.where(cov_map.coverage_mask)
-        sub = np.clip(np.searchsorted(cov_pix, _pixels), 0, cov_pix.size - 1)
+        sub = np.clip(np.searchsorted(cov_pix, _pixels), 0, cov_pix.size)
         ok, = np.where(cov_pix[sub] == _pixels)
         if ok.size == 0:
             raise RuntimeError("None of the specified pixels are in the coverage map.")
         _pixels = np.sort(_pixels[ok])
 
-        # Read part of a map
-        with HealSparseFits(filename) as fits:
-            s_hdr = fits.read_ext_header('SPARSE')
+    with HealSparseFits(filename) as fits:
+        s_hdr = fits.read_ext_header('SPARSE')
 
-            nside_sparse = s_hdr['NSIDE']
-            nside_coverage = cov_map.nside_coverage
+        nside_sparse = s_hdr['NSIDE']
 
-            if 'SENTINEL' in s_hdr:
-                sentinel = s_hdr['SENTINEL']
-            else:
-                sentinel = hpg.UNSEEN
-
-            if not fits.ext_is_image('SPARSE'):
-                # This is a table extension
-                primary = s_hdr['PRIMARY'].rstrip()
-
-            if 'WIDEMASK' in s_hdr and s_hdr['WIDEMASK']:
-                wmult = s_hdr['WWIDTH']
-            else:
-                wmult = 1
-
-            if 'BITPACK' in s_hdr and s_hdr['BITPACK']:
-                wdiv = 8
-            else:
-                wdiv = 1
-
-            if 'RESHAPED' in s_hdr and s_hdr['RESHAPED']:
-                reshaped = True
-            else:
-                reshaped = False
-
-            # This is the map without the offset
-            cov_index_map_temp = cov_map[:] + np.arange(hpg.nside_to_npixel(nside_coverage),
-                                                        dtype=np.int64)*cov_map.nfine_per_cov
-
-            # It is not 100% sure this is the most efficient way to read in,
-            # but it does work.
-            sparse_map = np.zeros((_pixels.size + 1)*cov_map.nfine_per_cov*wmult//wdiv,
-                                  dtype=fits.get_ext_dtype('SPARSE'))
-            # Read in the overflow bin
-            if not reshaped:
-                row_range = [0, cov_map.nfine_per_cov*wmult//wdiv]
-                col_range = None
-            else:
-                row_range = [0, cov_map.nfine_per_cov*wmult//wdiv]
-                col_range = [0, 1]
-
-            # if reshaped:
-            #     print("About to read ... ")
-            sparse_map[0: cov_map.nfine_per_cov*wmult//wdiv] = \
-                fits.read_ext_data('SPARSE',
-                                   row_range=row_range, col_range=col_range).ravel()
-            # And read in the pixels
-            for i, pix in enumerate(_pixels):
-                if not reshaped:
-                    row_range = [cov_index_map_temp[pix]*wmult//wdiv,
-                                 (cov_index_map_temp[pix] + cov_map.nfine_per_cov)*wmult//wdiv]
-                    col_range = None
-                else:
-                    row_range = [0, cov_map.nfine_per_cov*wmult//wdiv]
-                    col_start = cov_index_map_temp[pix] // cov_map.nfine_per_cov
-                    col_range = [col_start, col_start + 1]
-
-                sparse_map[(i + 1)*cov_map.nfine_per_cov*wmult//wdiv:
-                           (i + 2)*cov_map.nfine_per_cov*wmult//wdiv] = fits.read_ext_data(
-                               'SPARSE',
-                               row_range=row_range, col_range=col_range).ravel()
-
-            # Set the coverage index map for the pixels that we read in
-            cov_map = HealSparseCoverage.make_from_pixels(nside_coverage,
-                                                          nside_sparse,
-                                                          _pixels)
-
-    if isinstance(sentinel, bool):
-        # Convert back to boolean or bit_packed
-        if 'BITPACK' in s_hdr and s_hdr['BITPACK']:
-            sparse_map = _PackedBoolArray(data_buffer=sparse_map)
+        if 'SENTINEL' in s_hdr:
+            sentinel = s_hdr['SENTINEL']
         else:
-            sparse_map = sparse_map.astype(bool)
+            sentinel = hpg.UNSEEN
+
+        # Check if it's a recarray
+        if not fits.ext_is_image('SPARSE'):
+            is_rec_array = True
+            primary = s_hdr['PRIMARY'].rstrip()
+        else:
+            is_rec_array = False
+
+        # Check for wide mask
+        if 'WIDEMASK' in s_hdr and s_hdr['WIDEMASK']:
+            wmult = s_hdr['WWIDTH']
+            is_wide_mask = True
+        else:
+            wmult = 1
+            is_wide_mask = False
+
+        # Check for bit packing
+        if 'BITPACK' in s_hdr and s_hdr['BITPACK']:
+            is_bit_packed = True
+        else:
+            is_bit_packed = False
+
+        # Handle reshaping if necessary
+        reshaped = False
+        col_range = None
+        if 'RESHAPED' in s_hdr and s_hdr['RESHAPED']:
+            reshaped = True
+            col_range = [0, 1]
+
+        dtype = np.dtype(fits.get_ext_dtype('SPARSE'))
+
+        # Allocate sparse map
+        cov_index_map_temp = cov_map[:] + np.arange(hpg.nside_to_npixel(cov_map.nside_coverage),
+                                                    dtype=np.int64)*cov_map.nfine_per_cov
+
+        if is_bit_packed:
+            raise NotImplementedError("Bit-packed maps are not yet supported")
+
+        if is_wide_mask:
+            sparse_map = np.zeros((len(_pixels) + 1)*cov_map.nfine_per_cov, wmult, dtype=dtype)
+        elif is_rec_array:
+            sparse_map = np.zeros((len(_pixels) + 1)*cov_map.nfine_per_cov, dtype=dtype)
+        else:
+            sparse_map = np.zeros((len(_pixels) + 1)*cov_map.nfine_per_cov, dtype=dtype)
+
+        # Read in sparse map data
+        for i, pix in enumerate(_pixels):
+            row_range = [cov_index_map_temp[pix]*wmult,
+                         (cov_index_map_temp[pix] + cov_map.nfine_per_cov)*wmult]
+            pix_data = fits.read_ext_data('SPARSE', row_range=row_range, col_range=col_range)
+
+            if reshaped:
+                pix_data = pix_data.ravel()
+
+            if is_wide_mask:
+                pix_data = pix_data.reshape((-1, wmult))
+            
+            sparse_map[cov_index_map_temp[pix]:
+                       cov_index_map_temp[pix] + cov_map.nfine_per_cov] = pix_data
 
     return cov_map, sparse_map, nside_sparse, primary, sentinel
 
