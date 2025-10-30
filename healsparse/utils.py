@@ -30,40 +30,30 @@ def reduce_array(x, reduction='mean', axis=2, weights=None):
     --------
     out: `ndarray`.
     """
-    with warnings.catch_warnings():
-        warnings.filterwarnings('ignore', category=RuntimeWarning)
-        if reduction == 'mean':
-            ret = np.nanmean(x, axis=axis).ravel()
-        elif reduction == 'median':
-            ret = np.nanmedian(x, axis=axis).ravel()
-        elif reduction == 'std':
-            ret = np.nanstd(x, axis=axis).ravel()
-        elif reduction == 'max':
-            ret = np.nanmax(x, axis=axis).ravel()
-        elif reduction == 'min':
-            ret = np.nanmin(x, axis=axis).ravel()
-        elif reduction == 'sum':
-            ret = np.nansum(x, axis=axis).ravel()
-        elif reduction == 'prod':
-            ret = np.nanprod(x, axis=axis).ravel()
-        elif reduction == 'and':
-            # ravel does not yield the same format as wide_mask
-            ret = np.bitwise_and.reduce(x, axis=axis).ravel()
-        elif reduction == 'or':
-            ret = np.bitwise_or.reduce(x, axis=axis).ravel()
-        elif reduction == 'wmean':
-            if weights is None:
-                ret = np.nanmean(x, axis=axis).ravel()
-            else:
-                if weights.shape != x.shape:
-                    raise ValueError('Weights should have the same shape as x')
-                else:
-                    ret = (np.nansum(x*weights, axis=axis) /
-                           np.nansum(weights, axis=axis)).ravel()
-        else:
-            raise ValueError('Reduction method %s not recognized.' % reduction)
-
-    return ret
+    if reduction == 'mean':
+        return np.nanmean(x, axis=axis)
+    elif reduction == 'median':
+        return np.nanmedian(x, axis=axis)
+    elif reduction == 'std':
+        return np.nanstd(x, axis=axis)
+    elif reduction == 'sum':
+        return np.nansum(x, axis=axis)
+    elif reduction == 'prod':
+        return np.nanprod(x, axis=axis)
+    elif reduction == 'max':
+        return np.nanmax(x, axis=axis)
+    elif reduction == 'min':
+        return np.nanmin(x, axis=axis)
+    elif reduction == 'and':
+        return np.all(x, axis=axis)
+    elif reduction == 'or':
+        return np.any(x, axis=axis)
+    elif reduction == 'wmean':
+        if weights is None:
+            raise ValueError("weights must be provided for wmean reduction")
+        return np.average(x, axis=axis, weights=weights)
+    else:
+        raise ValueError(f"Unknown reduction method: {reduction}")
 
 
 def check_sentinel(type, sentinel):
