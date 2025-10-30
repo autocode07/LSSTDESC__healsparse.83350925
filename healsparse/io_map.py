@@ -48,13 +48,6 @@ def _read_map(healsparse_class, filename, nside_coverage=None, pixels=None, head
     is_fits_file = False
     is_parquet_file = False
 
-    try:
-        fits = HealSparseFits(filename)
-        is_fits_file = True
-        fits.close()
-    except OSError:
-        pass
-
     if not is_fits_file:
         is_parquet_file = check_parquet_dataset(filename)
 
